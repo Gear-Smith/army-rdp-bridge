@@ -1,0 +1,233 @@
+set timeout -1
+
+set seen 0
+set prompt_tty ""
+set prompt_tty_state ""
+set redact_values {}
+set output_buffer ""
+set output_sink ""
+
+proc init_state {} {
+  global seen prompt_tty prompt_tty_state redact_values output_buffer output_sink
+
+  set seen 0
+  set prompt_tty ""
+  set prompt_tty_state ""
+  set redact_values {}
+  set output_buffer ""
+  set output_sink ""
+}
+
+proc write_user_output {text} {
+  global output_sink
+
+  if {[info exists output_sink] && $output_sink ne ""} {
+    uplevel #0 [list $output_sink $text]
+    return
+  }
+
+  send_user -- $text
+}
+
+proc open_firefox {url} {
+  catch {exec firefox --private-window $url &}
+}
+
+proc redact_text {text} {
+  global redact_values
+
+  set sanitized $text
+  foreach value $redact_values {
+    if {$value eq ""} {
+      continue
+    }
+    set sanitized [string map [list $value {[REDACTED]}] $sanitized]
+  }
+
+  foreach field {code access_token refresh_token id_token} {
+    set pattern [format {((^|\?|&|#)%s=)[^&#[:space:]\r\n]+} $field]
+    regsub -all -- $pattern $sanitized {\1[REDACTED]} sanitized
+  }
+
+  return $sanitized
+}
+
+proc emit_sanitized_output {chunk} {
+  global output_buffer
+
+  append output_buffer $chunk
+
+  while {[regexp -indices {[\r\n]+} $output_buffer match]} {
+    set sep_end [lindex $match 1]
+    set line [string range $output_buffer 0 $sep_end]
+    write_user_output [redact_text $line]
+    set output_buffer [string range $output_buffer [expr {$sep_end + 1}] end]
+  }
+}
+
+proc flush_sanitized_output {} {
+  global output_buffer
+
+  if {$output_buffer ne ""} {
+    write_user_output [redact_text $output_buffer]
+    set output_buffer ""
+  }
+}
+
+proc restore_prompt_tty {} {
+  global prompt_tty prompt_tty_state
+
+  if {$prompt_tty ne "" && $prompt_tty_state ne ""} {
+    catch {exec stty $prompt_tty_state <@ $prompt_tty}
+  }
+
+  if {$prompt_tty ne ""} {
+    catch {close $prompt_tty}
+  }
+
+  set prompt_tty ""
+  set prompt_tty_state ""
+}
+
+proc validate_redirect_url {value} {
+  if {$value eq ""} {
+    return 0
+  }
+
+  return [regexp {(^|[\?#&])code=[^&#]+} $value]
+}
+
+proc read_redirect_url {} {
+  global prompt_tty prompt_tty_state
+
+  set redir ""
+  set prompt_tty [open "/dev/tty" r+]
+
+  set code [catch {
+    set prompt_tty_state [exec stty -g <@ $prompt_tty]
+    exec stty -echo <@ $prompt_tty
+    write_user_output "\nPaste the FULL redirect URL (input hidden; must include ?code=...) then press Enter:\n> "
+
+    if {[gets $prompt_tty redir] < 0} {
+      error "Failed to read redirect URL from /dev/tty"
+    }
+  } err opts]
+
+  restore_prompt_tty
+  write_user_output "\n"
+
+  if {$code} {
+    return -options $opts $err
+  }
+
+  return $redir
+}
+
+proc cleanup_and_exit {code {message ""}} {
+  restore_prompt_tty
+  flush_sanitized_output
+
+  if {$message ne ""} {
+    write_user_output "$message\n"
+  }
+
+  exit $code
+}
+
+proc load_config_from_env {} {
+  global rdpw user tenant freerdp_log_level max_redirects
+
+  foreach {env_name var_name} {
+    RDPW rdpw
+    AVD_USER user
+    AVD_TENANT tenant
+    FREERDP_LOG_LEVEL freerdp_log_level
+    MAX_REDIRECTS max_redirects
+  } {
+    if {![info exists ::env($env_name)]} {
+      error "Missing required environment variable: $env_name"
+    }
+    set $var_name $::env($env_name)
+  }
+}
+
+proc handle_redirect_round {} {
+  global seen max_redirects redact_values spawn_id
+
+  incr seen
+  if {$seen > $max_redirects} {
+    cleanup_and_exit 2 "Too many redirect rounds ($seen). Exiting."
+  }
+
+  while {1} {
+    set redir [read_redirect_url]
+    if {[validate_redirect_url $redir]} {
+      lappend redact_values $redir
+      send -- "$redir\r"
+      write_user_output "\nSubmitted redirect, waiting for FreeRDP...\n"
+      return
+    }
+
+    write_user_output "Invalid redirect URL. It must contain code=...\n"
+  }
+}
+
+proc main {} {
+  global rdpw user tenant freerdp_log_level spawn_id
+
+  init_state
+  load_config_from_env
+  log_user 0
+
+  trap {cleanup_and_exit 130 "Interrupted."} SIGINT
+  trap {cleanup_and_exit 130 "Interrupted."} SIGTERM
+
+  spawn -noecho sdl-freerdp3 $rdpw \
+    /gateway:type:arm \
+    /sec:aad \
+    /u:$user \
+    /smartcard \
+    /azure:tenantid:$tenant,use-tenantid:on,ad:login.microsoftonline.us,avd-scope:https://www.wvd.azure.us/.default,avd-access:https://login.microsoftonline.com/common/oauth2/nativeclient \
+    /timeout:600000 \
+    /log-level:$freerdp_log_level
+
+  while {1} {
+    expect {
+      -re {Browse to:\s+(https?://\S+)} {
+        flush_sanitized_output
+        set url $expect_out(1,string)
+        write_user_output "\nFreeRDP auth URL:\n$url\n"
+        open_firefox $url
+        exp_continue
+      }
+
+      -re {Paste redirect URL here:} {
+        flush_sanitized_output
+        if {[catch {handle_redirect_round} err]} {
+          cleanup_and_exit 1 "ERROR: $err"
+        }
+        exp_continue
+      }
+
+      -re {.+} {
+        emit_sanitized_output $expect_out(0,string)
+        exp_continue
+      }
+
+      -re {[\r\n]+} {
+        emit_sanitized_output $expect_out(0,string)
+        exp_continue
+      }
+
+      eof {
+        flush_sanitized_output
+        catch wait result
+        cleanup_and_exit [lindex $result 3]
+      }
+    }
+  }
+}
+
+if {[info script] ne "" && [info exists argv0] && [file normalize [info script]] eq [file normalize $argv0]} {
+  main
+}

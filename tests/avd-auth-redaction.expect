@@ -1,0 +1,41 @@
+set script_dir [file dirname [file normalize [info script]]]
+source [file join $script_dir .. scripts avd-auth.expect]
+
+set captured_output ""
+
+proc assert_equal {actual expected message} {
+  if {$actual ne $expected} {
+    send_user "FAIL: $message\n"
+    send_user "  expected: <$expected>\n"
+    send_user "  actual:   <$actual>\n"
+    exit 1
+  }
+}
+
+proc capture_output {text} {
+  global captured_output
+  append captured_output $text
+}
+
+init_state
+set output_sink capture_output
+set redact_values [list "https://login.example.test/nativeclient?code=secret"]
+
+assert_equal [redact_text "prefix https://login.example.test/nativeclient?code=secret suffix"] \
+  {prefix [REDACTED] suffix} \
+  "redact_text should replace stored redirect values"
+
+assert_equal [redact_text "prefix https://login.example.test/nativeclient?code=abc123&state=xyz suffix"] \
+  {prefix https://login.example.test/nativeclient?code=[REDACTED]&state=xyz suffix} \
+  "redact_text should generically redact code query parameters"
+
+set captured_output ""
+emit_sanitized_output "line https://login.example.test/nativeclient?code=secret\n"
+assert_equal $captured_output [format "line %s\n" {[REDACTED]}] "emit_sanitized_output should redact complete lines"
+
+set captured_output ""
+set output_buffer "tail https://login.example.test/nativeclient?code=secret"
+flush_sanitized_output
+assert_equal $captured_output {tail [REDACTED]} "flush_sanitized_output should redact buffered output"
+
+send_user "ok\n"

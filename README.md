@@ -6,6 +6,7 @@ It automates:
 - launching FreeRDP with the right AVD/Gov flags
 - opening Firefox to the AAD sign-in URL
 - prompting you to paste the final redirect URL(s) back into FreeRDP (some tenants require 2 redirects)
+- scrubbing accepted redirect URLs from normal terminal output
 
 > Reality check: Entra ID sign-in is a web/OAuth flow. This script doesn’t remove the browser step; it makes it less painful.
 
@@ -75,10 +76,14 @@ If you have multiple desktops/regions, you may end up with multiple `.rdpw` file
 
 ## Setup
 
-1) Put the script somewhere convenient:
+1) Keep the install tree together. This is now a small script bundle, not a single standalone file.
+
+Option A: run it directly from the repo checkout.
+
+Option B: copy the full tree into `~/avd/`:
 ```bash
 mkdir -p ~/avd
-cp avd.sh ~/avd/avd.sh
+cp -R avd.sh lib scripts ~/avd/
 chmod +x ~/avd/avd.sh
 ```
 
@@ -169,8 +174,10 @@ RDPW="$HOME/avd/Army Desktop(2).rdpw" ~/avd/avd.sh
 1. FreeRDP prints a “Browse to:” URL.
 2. The script opens Firefox (private window) to that URL.
 3. Complete CAC sign-in in Firefox.
-4. Copy the final redirect URL from the address bar (it must contain `?code=...`) and paste it into the terminal when prompted. The terminal input is hidden for safety, and the wrapper scrubs echoed copies of that redirect from terminal output.
-5. Sometimes FreeRDP asks for a second redirect. Repeat the copy/paste.
+4. Copy the final redirect URL from the address bar and paste it into the terminal when prompted. The terminal input is hidden for safety.
+5. The wrapper validates that the pasted URL contains `code=...`. Invalid input is rejected locally and you will be prompted again without sending it to FreeRDP.
+6. After a redirect is accepted, the wrapper scrubs echoed copies of that redirect from normal terminal output.
+7. Sometimes FreeRDP asks for a second redirect. Repeat the copy/paste.
 
 ---
 
@@ -218,7 +225,10 @@ Workarounds:
 
 - The redirect URL you paste into the terminal contains a short-lived auth code.
   Treat it like a password: don’t paste it into chat logs, tickets, or screenshots.
-- The redirect prompt hides pasted input, and the wrapper scrubs echoed copies from terminal output, but you should still treat the URL as sensitive.
+- The redirect prompt hides pasted input, and the wrapper scrubs accepted redirect values from normal terminal output, but you should still treat the URL as sensitive.
+- The wrapper does not pass the pasted redirect URL through argv or environment variables.
+- The wrapper does not generate a temporary `expect` script at runtime; it uses the checked-in helper under `scripts/`.
+- Only non-secret runtime configuration is passed from `avd.sh` to the checked-in helper through environment variables.
 - Consider keeping terminal scrollback minimal when authenticating.
 
 ---

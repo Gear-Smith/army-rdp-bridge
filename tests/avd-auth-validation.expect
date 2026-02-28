@@ -1,0 +1,17 @@
+set script_dir [file dirname [file normalize [info script]]]
+source [file join $script_dir .. scripts avd-auth.expect]
+
+proc assert_true {value message} {
+  if {!$value} {
+    send_user "FAIL: $message\n"
+    exit 1
+  }
+}
+
+assert_true [expr {![validate_redirect_url ""]}] "blank redirect should be rejected"
+assert_true [expr {![validate_redirect_url "https://login.example.test/nativeclient?state=abc"]}] "redirect without code should be rejected"
+assert_true [expr {[validate_redirect_url "https://login.example.test/nativeclient?code=abc123"]}] "redirect with ?code should be accepted"
+assert_true [expr {[validate_redirect_url "https://login.example.test/nativeclient?state=abc&code=xyz"]}] "redirect with &code should be accepted"
+assert_true [expr {[validate_redirect_url "https://login.example.test/nativeclient#code=xyz"]}] "redirect with #code should be accepted"
+
+send_user "ok\n"
