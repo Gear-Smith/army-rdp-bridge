@@ -169,7 +169,7 @@ RDPW="$HOME/avd/Army Desktop(2).rdpw" ~/avd/avd.sh
 1. FreeRDP prints a “Browse to:” URL.
 2. The script opens Firefox (private window) to that URL.
 3. Complete CAC sign-in in Firefox.
-4. Copy the final redirect URL from the address bar (it must contain `?code=...`) and paste it into the terminal when prompted.
+4. Copy the final redirect URL from the address bar (it must contain `?code=...`) and paste it into the terminal when prompted. The terminal input is hidden for safety, and the wrapper scrubs echoed copies of that redirect from terminal output.
 5. Sometimes FreeRDP asks for a second redirect. Repeat the copy/paste.
 
 ---
@@ -218,6 +218,7 @@ Workarounds:
 
 - The redirect URL you paste into the terminal contains a short-lived auth code.
   Treat it like a password: don’t paste it into chat logs, tickets, or screenshots.
+- The redirect prompt hides pasted input, and the wrapper scrubs echoed copies from terminal output, but you should still treat the URL as sensitive.
 - Consider keeping terminal scrollback minimal when authenticating.
 
 ---

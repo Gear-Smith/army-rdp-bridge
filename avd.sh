@@ -292,11 +292,102 @@ set tenant $env(AVD_TENANT)
 set freerdp_log_level $env(FREERDP_LOG_LEVEL)
 set max_redirects $env(MAX_REDIRECTS)
 
+log_user 0
+
 set seen 0
+set prompt_tty ""
+set prompt_tty_state ""
+set redact_values {}
+set output_buffer ""
 
 proc open_firefox {url} {
   catch {exec firefox --private-window $url &}
 }
+
+proc redact_text {text} {
+  global redact_values
+
+  set sanitized $text
+  foreach value $redact_values {
+    if {$value eq ""} {
+      continue
+    }
+    set sanitized [string map [list $value {[REDACTED]}] $sanitized]
+  }
+
+  return $sanitized
+}
+
+proc emit_sanitized_output {chunk} {
+  global output_buffer
+
+  append output_buffer $chunk
+
+  while {[regexp -indices {[\r\n]+} $output_buffer match]} {
+    set sep_start [lindex $match 0]
+    set sep_end [lindex $match 1]
+    set line [string range $output_buffer 0 $sep_end]
+    send_user -- [redact_text $line]
+    set output_buffer [string range $output_buffer [expr {$sep_end + 1}] end]
+  }
+}
+
+proc flush_sanitized_output {} {
+  global output_buffer
+
+  if {$output_buffer ne ""} {
+    send_user -- [redact_text $output_buffer]
+    set output_buffer ""
+  }
+}
+
+proc restore_prompt_tty {} {
+  global prompt_tty prompt_tty_state
+
+  if {$prompt_tty ne "" && $prompt_tty_state ne ""} {
+    catch {exec stty $prompt_tty_state <@ $prompt_tty}
+  }
+
+  if {$prompt_tty ne ""} {
+    catch {close $prompt_tty}
+  }
+
+  set prompt_tty ""
+  set prompt_tty_state ""
+}
+
+proc read_redirect_url {} {
+  global prompt_tty prompt_tty_state
+
+  set redir ""
+  set prompt_tty [open "/dev/tty" r+]
+
+  set code [catch {
+    set prompt_tty_state [exec stty -g <@ $prompt_tty]
+    exec stty -echo <@ $prompt_tty
+    send_user "\nPaste the FULL redirect URL (input hidden; must include ?code=...) then press Enter:\n> "
+
+    if {[gets $prompt_tty redir] < 0} {
+      error "Failed to read redirect URL from /dev/tty"
+    }
+  } err opts]
+
+  restore_prompt_tty
+  send_user "\n"
+
+  if {$code} {
+    return -options $opts $err
+  }
+
+  return $redir
+}
+
+trap {
+  restore_prompt_tty
+  flush_sanitized_output
+  send_user "\nInterrupted.\n"
+  exit 130
+} SIGINT
 
 spawn -noecho sdl-freerdp3 $rdpw \
   /gateway:type:arm \
@@ -323,16 +414,24 @@ while {1} {
         exit 2
       }
 
-      send_user "\nPaste the FULL redirect URL (must include ?code=...) then press Enter:\n> "
-      set tty [open "/dev/tty" r]
-      gets $tty redir
-      close $tty
+      set redir [read_redirect_url]
+      lappend redact_values $redir
+      send -- "$redir\r"
+      exp_continue
+    }
 
-      send "$redir\r"
+    -re {.+} {
+      emit_sanitized_output $expect_out(0,string)
+      exp_continue
+    }
+
+    -re {[\r\n]+} {
+      emit_sanitized_output $expect_out(0,string)
       exp_continue
     }
 
     eof {
+      flush_sanitized_output
       catch wait result
       exit [lindex $result 3]
     }
@@ -342,12 +441,12 @@ EXPECT
 }
 
 run_connection() {
-  local tmp
+  local tmp=""
 
   export RDPW AVD_USER AVD_TENANT FREERDP_LOG_LEVEL MAX_REDIRECTS
 
   tmp="$(mktemp --suffix=.exp)"
-  trap 'rm -f "$tmp"' EXIT
+  trap '[[ -n "${tmp:-}" ]] && rm -f -- "$tmp"' EXIT
 
   write_expect_script "$tmp"
   expect -f "$tmp"
