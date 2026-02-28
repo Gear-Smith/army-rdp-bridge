@@ -16,19 +16,19 @@ Usage:
          [--log-level <error|warn|debug>] [RDPW_FILE]
 
 Environment:
-  AVD_UPN   (recommended) UPN like: first.last@army.mil
-  AVD_USER  Alternative to AVD_UPN: .\AzureAD\first.last@army.mil
+  AVD_UPN   (recommended) UPN like: first.m.last.mil@army.mil
+  AVD_USER  Alternative to AVD_UPN: .\AzureAD\first.m.last.mil@army.mil
   AVD_TENANT Optional tenant GUID. If missing/invalid, derived from the .rdpw.
   AVD_LOG_LEVEL Optional. One of: error, warn, debug. Default: warn
   MAX_REDIRECTS Optional. Default: 3
   RDPW Optional path if not passing as arg.
 
 Examples:
-  AVD_UPN="first.last@army.mil" ./avd.sh "$HOME/avd/Army Desktop.rdpw"
-  AVD_USER=".\AzureAD\first.last@army.mil" ./avd.sh --print-config
+  AVD_UPN="first.m.last.mil@army.mil" ./avd.sh "$HOME/avd/Army Desktop.rdpw"
+  AVD_USER=".\AzureAD\first.m.last.mil@army.mil" ./avd.sh --print-config
   AVD_LOG_LEVEL=debug ./avd.sh
   ./avd.sh --log-level error
-  MAX_REDIRECTS=5 AVD_UPN="first.last@army.mil" ./avd.sh --dry-run
+  MAX_REDIRECTS=5 AVD_UPN="first.m.last.mil@army.mil" ./avd.sh --dry-run
   ./avd.sh --list
 
 Notes:
@@ -230,7 +230,7 @@ derive_avd_user() {
   fi
 
   if [[ -z "$AVD_UPN" ]]; then
-    echo "ERROR: Set AVD_UPN (first.last@army.mil) or AVD_USER (.\\AzureAD\\first.last@army.mil)" >&2
+    echo "ERROR: Set AVD_UPN (first.m.last.mil@army.mil) or AVD_USER (.\\AzureAD\\first.m.last.mil@army.mil)" >&2
     exit 1
   fi
 
