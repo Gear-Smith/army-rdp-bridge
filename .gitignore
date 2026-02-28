@@ -1,1 +1,23 @@
+# AVD connection files and local runtime inputs
 *.rdpw
+
+# Local environment and machine-specific overrides
+.env
+.env.*
+.direnv/
+
+# Logs and temporary runtime artifacts
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+/tmp
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+AGENTS.md
+SKILLS.md
