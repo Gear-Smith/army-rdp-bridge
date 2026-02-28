@@ -105,6 +105,13 @@ export AVD_USER=".\AzureAD\\first.m.last.mil@army.mil"
 
 > Use **either** `AVD_UPN` **or** `AVD_USER`.
 
+Optional: set a default FreeRDP verbosity level in your shell profile.
+The script defaults to `warn`; use `debug` only when you want the underlying FreeRDP `INFO` output.
+
+```bash
+export AVD_LOG_LEVEL="warn"
+```
+
 ---
 
 ## Usage
@@ -124,6 +131,20 @@ Output is grouped by `tenantId` and highlights the **newest file per tenant** in
 ### Connect (auto-select newest `.rdpw`)
 ```bash
 ~/avd/avd.sh
+```
+
+Default runtime verbosity is `warn`.
+
+### Enable debug logging
+```bash
+AVD_LOG_LEVEL=debug ~/avd/avd.sh
+```
+
+`debug` maps to FreeRDP `/log-level:INFO`.
+
+### Override logging level on the command line
+```bash
+~/avd/avd.sh --log-level error
 ```
 
 ### Connect with a specific `.rdpw`

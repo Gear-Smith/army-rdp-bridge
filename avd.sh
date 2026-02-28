@@ -3,24 +3,31 @@ set -euo pipefail
 
 PRINT_CONFIG=0
 LIST_ONLY=0
+LOG_LEVEL_ARG=""
+LOG_LEVEL=""
+FREERDP_LOG_LEVEL=""
 RDPW_ARG=""
 RDPW="${RDPW:-}"
 
 usage() {
   cat <<'USAGE'
 Usage:
-  avd.sh [--help] [--list] [--print-config|--dry-run] [RDPW_FILE]
+  avd.sh [--help] [--list] [--print-config|--dry-run]
+         [--log-level <error|warn|debug>] [RDPW_FILE]
 
 Environment:
   AVD_UPN   (recommended) UPN like: first.last@army.mil
   AVD_USER  Alternative to AVD_UPN: .\AzureAD\first.last@army.mil
   AVD_TENANT Optional tenant GUID. If missing/invalid, derived from the .rdpw.
+  AVD_LOG_LEVEL Optional. One of: error, warn, debug. Default: warn
   MAX_REDIRECTS Optional. Default: 3
   RDPW Optional path if not passing as arg.
 
 Examples:
   AVD_UPN="first.last@army.mil" ./avd.sh "$HOME/avd/Army Desktop.rdpw"
   AVD_USER=".\AzureAD\first.last@army.mil" ./avd.sh --print-config
+  AVD_LOG_LEVEL=debug ./avd.sh
+  ./avd.sh --log-level error
   MAX_REDIRECTS=5 AVD_UPN="first.last@army.mil" ./avd.sh --dry-run
   ./avd.sh --list
 
@@ -123,6 +130,15 @@ parse_args() {
         PRINT_CONFIG=1
         shift
         ;;
+      --log-level)
+        if [[ $# -lt 2 ]]; then
+          echo "ERROR: --log-level requires a value: error, warn, or debug" >&2
+          usage >&2
+          exit 2
+        fi
+        LOG_LEVEL_ARG="$2"
+        shift 2
+        ;;
       --)
         shift
         break
@@ -169,7 +185,43 @@ load_env_defaults() {
   AVD_UPN="${AVD_UPN:-}"
   AVD_USER="${AVD_USER:-}"
   AVD_TENANT="${AVD_TENANT:-}"
+  AVD_LOG_LEVEL="${AVD_LOG_LEVEL:-warn}"
   MAX_REDIRECTS="${MAX_REDIRECTS:-3}"
+}
+
+resolve_log_level() {
+  local candidate
+
+  candidate="$AVD_LOG_LEVEL"
+  if [[ -n "$LOG_LEVEL_ARG" ]]; then
+    candidate="$LOG_LEVEL_ARG"
+  fi
+
+  candidate="${candidate,,}"
+
+  case "$candidate" in
+    error)
+      LOG_LEVEL="error"
+      FREERDP_LOG_LEVEL="ERROR"
+      ;;
+    warn)
+      LOG_LEVEL="warn"
+      FREERDP_LOG_LEVEL="WARN"
+      ;;
+    debug)
+      LOG_LEVEL="debug"
+      FREERDP_LOG_LEVEL="INFO"
+      ;;
+    *)
+      echo "ERROR: Invalid log level: ${candidate:-<empty>}" >&2
+      echo "       Valid values: error, warn, debug" >&2
+      if [[ -n "$LOG_LEVEL_ARG" ]]; then
+        usage >&2
+        exit 2
+      fi
+      exit 1
+      ;;
+  esac
 }
 
 derive_avd_user() {
@@ -208,6 +260,8 @@ print_config() {
   echo "  RDPW        : $RDPW"
   echo "  AVD_USER    : $AVD_USER"
   echo "  AVD_TENANT  : $AVD_TENANT"
+  echo "  LOG_LEVEL   : $LOG_LEVEL"
+  echo "  RDP_LOG_LEVEL: $FREERDP_LOG_LEVEL"
   echo "  MAX_REDIRECTS: $MAX_REDIRECTS"
   echo
   echo "FreeRDP command (for reference):"
@@ -218,7 +272,7 @@ print_config() {
   echo "    /smartcard \\"
   echo "    /azure:tenantid:$AVD_TENANT,use-tenantid:on,ad:login.microsoftonline.us,avd-scope:https://www.wvd.azure.us/.default,avd-access:https://login.microsoftonline.com/common/oauth2/nativeclient \\"
   echo "    /timeout:600000 \\"
-  echo "    /log-level:INFO"
+  echo "    /log-level:$FREERDP_LOG_LEVEL"
 }
 
 require_runtime_dependencies() {
@@ -235,6 +289,7 @@ set timeout -1
 set rdpw $env(RDPW)
 set user $env(AVD_USER)
 set tenant $env(AVD_TENANT)
+set freerdp_log_level $env(FREERDP_LOG_LEVEL)
 set max_redirects $env(MAX_REDIRECTS)
 
 set seen 0
@@ -250,7 +305,7 @@ spawn -noecho sdl-freerdp3 $rdpw \
   /smartcard \
   /azure:tenantid:$tenant,use-tenantid:on,ad:login.microsoftonline.us,avd-scope:https://www.wvd.azure.us/.default,avd-access:https://login.microsoftonline.com/common/oauth2/nativeclient \
   /timeout:600000 \
-  /log-level:INFO
+  /log-level:$freerdp_log_level
 
 while {1} {
   expect {
@@ -289,7 +344,7 @@ EXPECT
 run_connection() {
   local tmp
 
-  export RDPW AVD_USER AVD_TENANT MAX_REDIRECTS
+  export RDPW AVD_USER AVD_TENANT FREERDP_LOG_LEVEL MAX_REDIRECTS
 
   tmp="$(mktemp --suffix=.exp)"
   trap 'rm -f "$tmp"' EXIT
@@ -309,6 +364,7 @@ main() {
   resolve_rdpw
   require_rdpw
   load_env_defaults
+  resolve_log_level
   derive_avd_user
   derive_avd_tenant
 
